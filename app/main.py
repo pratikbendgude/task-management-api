@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 Look for the module inside the same package as this file.
 
 This is an important Python concept you'll encounter frequently when building larger applications."""
-Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 

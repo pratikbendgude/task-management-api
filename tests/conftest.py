@@ -6,15 +6,15 @@ import os
 import pytest
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.orm import Session
 from fastapi.testclient import TestClient
 
-from app.database import get_db
-from app.main import app
-
-
-# Load environment variables from .env
+# Load environment variables before importing the application
 load_dotenv()
+
+from app.database import Base, get_db
+from app import models
+from app.main import app
 
 
 # Get the test database URL
@@ -31,11 +31,17 @@ if not TEST_DATABASE_URL:
 test_engine = create_engine(TEST_DATABASE_URL)
 
 
+# Create tables in the test database before tests start
+@pytest.fixture(scope="session", autouse=True)
+def create_test_schema():
+    Base.metadata.create_all(bind=test_engine)
+    yield
+    test_engine.dispose()
 
 
 # Provide a database session to individual tests
 @pytest.fixture
-def db_session():
+def db_session(create_test_schema):
     connection = test_engine.connect()
     transaction = connection.begin()
 
@@ -52,23 +58,11 @@ def db_session():
         connection.close()
 
 
-# Override FastAPI's database dependency
-def override_get_db():
-    db = TestSessionLocal()
-
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-# Make FastAPI use the test database
-app.dependency_overrides[get_db] = override_get_db
-# Whenever FastAPI asks for get_db, give it override_get_db instead.
-
 # Provide a test client for API requests
 @pytest.fixture
 def client(db_session):
+
+    # Override FastAPI's database dependency
     def override_get_db():
         yield db_session
 

@@ -1,14 +1,13 @@
+
 #!/usr/bin/env python3
 
-
-from app.database import engine
 from sqlalchemy import text
+from conftest import test_engine
 
 
 def test_connection():
-  with engine.connect() as conn:
-    result = conn.execute(text("SELECT 1"))    
-    value = result.scalar()  
-    assert value == 1
+    with test_engine.connect() as conn:
+        result = conn.execute(text("SELECT 1"))
+        value = result.scalar()
 
-
+        assert value == 1
