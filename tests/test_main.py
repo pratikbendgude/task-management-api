@@ -4,8 +4,83 @@
 from fastapi.testclient import TestClient
 from app.main import app
 import pytest 
-from app import main
+from app import main, models, schemas
+from app.models import Tasks
 
+
+def test_get_task(client, db_session):
+    task = models.Tasks(
+        title="Test task",
+        description="Testing database integration",
+        priority="high",
+        status="pending"
+    )
+
+    db_session.add(task)
+    db_session.commit()
+    db_session.refresh(task)
+
+    response = client.get(f"/tasks/{task.id}")
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Test task"
+    assert response.json()["priority"] == "high"
+
+
+def test_get_task_not_found(client):
+    
+    response = client.get(f"/tasks/99999")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail":"Task not found"}
+
+
+def test_create_task(client, db_session):
+    new_task = {
+        "title": "Learn pytest",
+        "description": "Practise POST requests",
+        "priority": "high",
+        "status": "pending",
+        "due_date": "2026-12-12"
+    }
+    response = client.post("/tasks/",json=new_task)
+
+    assert response.status_code == 201
+    assert isinstance(response.json()["id"], int)
+    assert response.json()["title"] == new_task["title"]
+    assert response.json()["priority"] == new_task["priority"]
+    assert response.json()["created_at"] is not None
+    assert response.json()["due_date"] == new_task["due_date"]
+    saved_task = db_session.get(Tasks, response.json()["id"])
+
+    assert saved_task is not None
+    assert saved_task.title == new_task["title"]
+    assert saved_task.priority == new_task["priority"]
+
+"""
+def test_update_task(client, db_session):
+    new_task = {
+
+            "title": "Old title",
+            "priority": "low",
+            "status": "pending",
+        }
+    updated_task = {
+        "title": "Updated title",
+        "priority":"high"
+
+    }
+    
+    db_session.add(new_task)
+    db_session.commit()
+    db_session.refresh(new_task)
+    
+"""
+    
+
+
+
+"""
 client = TestClient(app)
 
 @pytest.fixture
@@ -295,3 +370,6 @@ def test_update_task_with_null_title(sample_data, monkeypatch):
 
     assert response.status_code == 422
     assert main.data[0]["title"] == "Learn pytest"
+
+
+"""

@@ -5,7 +5,7 @@ from datetime import datetime, date, time
 from pydantic import BaseModel, ConfigDict, Field
 
 class TaskBase(BaseModel):
-    title: str = Field(min_length=1,max_length=30)
+    title: str = Field(min_length=1,max_length=150)
     description: str | None = None
     priority: Literal['low','medium','high'] = 'low'
     status: Literal['pending','in_progress','completed'] = 'pending'

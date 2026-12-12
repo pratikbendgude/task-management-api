@@ -1,116 +1,109 @@
 #!/usr/bin/env python3
 
 from fastapi import FastAPI
-from typing import Literal
-from fastapi import HTTPException, status, Response
+from typing import Literal, Annotated
+from fastapi import HTTPException, status, Response, Depends
 from datetime import datetime, date, time
 from .schemas import TaskBase, TaskCreate, TaskResponse, TaskUpdate
+from . import models
+from .database import Base, engine, get_db
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 """The dot (.) means:
 Look for the module inside the same package as this file.
 
 This is an important Python concept you'll encounter frequently when building larger applications."""
+Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 
-data = [
-  {
-    "id": 1,
-    "title": "Complete FastAPI tutorial",
-    "description": "Learn routing, dependencies and request validation",
-    "priority": "high",
-    "status": "pending",
-    "created_at": "2026-12-06T10:00:00",
-    "due_date": "2026-12-10"
-  },
-  {
-    "id": 2,
-    "title": "Revise SQL joins",
-    "description": "Practise INNER JOIN, LEFT JOIN and subqueries",
-    "priority": "medium",
-    "status": "in_progress",
-    "created_at": "2026-12-06T11:30:00",
-    "due_date": "2026-12-08"
-  },
-  {
-    "id": 3,
-    "title": "Complete LeetCode problems",
-    "description": "Solve two array problems and one string problem",
-    "priority": "high",
-    "status": "completed",
-    "created_at": "2026-12-05T09:00:00",
-    "due_date": "2026-12-06"
-  },
-  {
-    "id": 4,
-    "title": "Read a technical article",
-    "description": "Explore Docker fundamentals",
-    "priority": "low",
-    "status": "pending",
-    "created_at": "2026-12-06T14:00:00",
-    "due_date": "2026-12-09"
-  },
-  {
-    "id": 5,
-    "title": "Prepare hackathon project",
-    "description": "Discuss backend architecture and API requirements with teammates",
-    "priority": "high",
-    "status": "in_progress",
-    "created_at": "2026-12-04T16:00:00",
-    "due_date": "2026-12-12"
-  }
-]
+
 
 @app.get("/")
 def home():
     return {"message":"Hello World"}
 
-@app.get("/tasks/list")
-def whole_list():
-    return data
+@app.get("/tasks/list", response_model=list[TaskResponse])
+def whole_list(db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(models.Tasks))
+    tasks = result.scalars().all()
+    return tasks
 
-@app.post("/tasks/",response_model=TaskResponse,status_code=201)
-def create_task(task: TaskCreate):
-    #This converts the Pydantic object into a Python dictionary.
-    new_task = task.model_dump()
-    new_task["id"] = max((task["id"] for task in data), default=0)+1
-    new_task["created_at"] = datetime.now()
-    data.append(new_task)
+@app.post("/tasks/", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
+def create_task(task: TaskCreate, db: Annotated[Session, Depends(get_db)]):
+    new_task = models.Tasks(**task.model_dump())
+    db.add(new_task)
+    db.commit()
+    db.refresh(new_task)
     return new_task
 
 
-@app.get("/tasks/{task_id}",response_model=TaskResponse)
-def task_list(task_id: int):
-    task = next((t for t in data if t["id"] == task_id), None)
+@app.get("/tasks/{task_id}", response_model=TaskResponse)
+def task_list(task_id: int, db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(models.Tasks).where(models.Tasks.id == task_id))
+    task = result.scalar_one_or_none()
     if task:
         return task
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
 
-@app.patch("/tasks/{task_id}",response_model=TaskResponse)
-def task_update(task_id:int , task_update: TaskUpdate):
-    # Find the exact task in the list using next() (returns None if not found)
-    task = next((t for t in data if t["id"] == task_id), None)
-    if task:
-        changes = task_update.model_dump(exclude_unset=True)
-        if changes:
-            task.update(changes)
-            return task
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,detail="No changes mentioned")
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+@app.patch("/tasks/{task_id}", response_model=TaskResponse)
+def update_task(task_id: int,task_update: TaskUpdate, db: Annotated[Session, Depends(get_db)],):
+  
+  db_task = db.get(models.Tasks, task_id)
+  if not db_task:
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
+    )
+
+  
+  update_data = task_update.model_dump(exclude_unset=True)
+  if not update_data:
+      raise HTTPException(
+          status_code=status.HTTP_400_BAD_REQUEST, detail="No changes mentioned"
+      )
+
+  
+  for key, value in update_data.items():
+    setattr(db_task, key, value)
+
+  
+  db.commit()
+  db.refresh(db_task)
+  return db_task
 
 @app.delete("/tasks/{task_id}",status_code=204)
-def task_delete(task_id: int):
-    task = next((t for t in data if t["id"] == task_id), None)
-    if task:
-        data.remove(task)
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+def task_delete(
+    task_id: int,
+    db: Annotated[Session, Depends(get_db)],
+):
+  
+  db_task = db.get(models.Tasks, task_id)
+  if not db_task:
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
+    )
 
-@app.get("/tasks/priority/{priority_level}")
-def priority_list(priority_level: Literal['low','medium','high']):
-    result = [i for i in data if i["priority"] == priority_level]
-    return result
+  db.delete(db_task)  
+  db.commit()
+  return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-@app.get("/tasks/status/{status_level}")
-def status_list(status_level: Literal['pending', 'in_progress', 'completed']):
-    result = [i for i in data if i["status"] == status_level]
-    return result
+@app.get("/tasks/priority/{priority_level}",response_model=list[TaskResponse])
+def priority_list(
+    priority_level: Literal['low','medium','high'],
+    db: Annotated[Session, Depends(get_db)],
+):
+  
+  result = db.execute(select(models.Tasks).where(models.Tasks.priority == priority_level))
+  task = result.scalars().all() 
+  return task
+
+@app.get("/tasks/status/{status_level}",response_model=list[TaskResponse])
+def status_list(
+    status_level: Literal['pending', 'in_progress', 'completed'],
+    db: Annotated[Session, Depends(get_db)],
+):
+  
+  result = db.execute(select(models.Tasks).where(models.Tasks.status == status_level))
+  task = result.scalars().all() 
+  return task
