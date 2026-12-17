@@ -1,81 +1,427 @@
 #!/usr/bin/env python3
+import pytest
+
+from app import models
 
 
-from fastapi.testclient import TestClient
-from app.main import app
-import pytest 
-from app import main, models, schemas
-from app.models import Tasks
+
+# Test data fixtures
 
 
-def test_get_task(client, db_session):
+@pytest.fixture
+def sample_user(db_session):
+    user = models.Users(
+        username="testuser",
+        email="testuser@example.com",
+        password_hash="test_hash",
+    )
+
+    db_session.add(user)
+    db_session.flush()
+
+    return user
+
+
+@pytest.fixture
+def sample_project(db_session, sample_user):
+    project = models.Projects(
+        name="Test Project",
+        description="Project for testing",
+        owner_id=sample_user.id,
+    )
+
+    db_session.add(project)
+    db_session.flush()
+
+    return project
+
+
+@pytest.fixture
+def sample_category(db_session):
+    category = models.Categories(
+        name="Testing",
+        description="Category for testing",
+    )
+
+    db_session.add(category)
+    db_session.flush()
+
+    return category
+
+
+@pytest.fixture
+def sample_task(db_session, sample_project, sample_user):
     task = models.Tasks(
-        title="Test task",
-        description="Testing database integration",
+        title="Test Task",
+        description="Task for testing",
+        project_id=sample_project.id,
+        assigned_to=sample_user.id,
         priority="high",
-        status="pending"
+        status="pending",
     )
 
     db_session.add(task)
-    db_session.commit()
-    db_session.refresh(task)
+    db_session.flush()
 
-    response = client.get(f"/tasks/{task.id}")
-
-    assert response.status_code == 200
-    assert response.json()["title"] == "Test task"
-    assert response.json()["priority"] == "high"
+    return task
 
 
-def test_get_task_not_found(client):
-    
-    response = client.get(f"/tasks/99999")
+# PROJECT TESTS
 
-    assert response.status_code == 404
-    assert response.json() == {"detail":"Task not found"}
-
-
-def test_create_task(client, db_session):
-    new_task = {
-        "title": "Learn pytest",
-        "description": "Practise POST requests",
-        "priority": "high",
-        "status": "pending",
-        "due_date": "2026-12-12"
+def test_create_project(client, sample_user):
+    project_data = {
+        "name": "New Project",
+        "description": "Testing project creation",
+        "owner_id": sample_user.id,
     }
-    response = client.post("/tasks/",json=new_task)
+
+    response = client.post("/projects/", json=project_data)
 
     assert response.status_code == 201
-    assert isinstance(response.json()["id"], int)
-    assert response.json()["title"] == new_task["title"]
-    assert response.json()["priority"] == new_task["priority"]
-    assert response.json()["created_at"] is not None
-    assert response.json()["due_date"] == new_task["due_date"]
-    saved_task = db_session.get(Tasks, response.json()["id"])
 
-    assert saved_task is not None
-    assert saved_task.title == new_task["title"]
-    assert saved_task.priority == new_task["priority"]
+    data = response.json()
 
-"""
-def test_update_task(client, db_session):
-    new_task = {
+    assert data["name"] == project_data["name"]
+    assert data["description"] == project_data["description"]
+    assert data["owner_id"] == sample_user.id
+    assert "id" in data
 
-            "title": "Old title",
-            "priority": "low",
-            "status": "pending",
-        }
-    updated_task = {
-        "title": "Updated title",
-        "priority":"high"
 
+def test_get_projects(client, sample_project):
+    response = client.get("/projects/")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["id"] == sample_project.id
+
+
+def test_get_project(client, sample_project):
+    response = client.get(f"/projects/{sample_project.id}")
+
+    assert response.status_code == 200
+    assert response.json()["name"] == sample_project.name
+
+
+def test_get_project_tasks(client, sample_project, sample_task):
+    response = client.get(
+        f"/projects/{sample_project.id}/tasks"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["id"] == sample_task.id
+
+
+def test_update_project(client, sample_project):
+    update_data = {
+        "name": "Updated Project",
+        "status": "completed",
     }
-    
-    db_session.add(new_task)
-    db_session.commit()
-    db_session.refresh(new_task)
-    
-"""
+
+    response = client.patch(
+        f"/projects/{sample_project.id}",
+        json=update_data,
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["name"] == "Updated Project"
+    assert data["status"] == "completed"
+
+
+def test_delete_project(client, sample_project):
+    response = client.delete(
+        f"/projects/{sample_project.id}"
+    )
+
+    assert response.status_code == 204
+
+    get_response = client.get(
+        f"/projects/{sample_project.id}"
+    )
+
+    assert get_response.status_code == 404
+
+
+# CATEGORY TESTS
+
+def test_create_category(client):
+    category_data = {
+        "name": "Backend",
+        "description": "Backend development tasks",
+    }
+
+    response = client.post(
+        "/categories/",
+        json=category_data,
+    )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["name"] == category_data["name"]
+    assert data["description"] == category_data["description"]
+    assert "id" in data
+
+
+def test_get_categories(client, sample_category):
+    response = client.get("/categories/")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["id"] == sample_category.id
+
+
+def test_get_category(client, sample_category):
+    response = client.get(
+        f"/categories/{sample_category.id}"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["name"] == sample_category.name
+
+
+def test_update_category(client, sample_category):
+    update_data = {
+        "name": "Frontend",
+        "description": "Frontend development tasks",
+    }
+
+    response = client.patch(
+        f"/categories/{sample_category.id}",
+        json=update_data,
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["name"] == "Frontend"
+    assert data["description"] == update_data["description"]
+
+
+def test_delete_category(client, sample_category):
+    response = client.delete(
+        f"/categories/{sample_category.id}"
+    )
+
+    assert response.status_code == 204
+
+    get_response = client.get(
+        f"/categories/{sample_category.id}"
+    )
+
+    assert get_response.status_code == 404
+
+
+# TASK TESTS
+
+def test_create_task(
+    client,
+    sample_project,
+    sample_user,
+    sample_category,
+):
+    task_data = {
+        "title": "Learn pytest",
+        "description": "Practise API testing",
+        "priority": "high",
+        "status": "pending",
+        "project_id": sample_project.id,
+        "assigned_to": sample_user.id,
+        "category_ids": [sample_category.id],
+    }
+
+    response = client.post("/tasks/", json=task_data)
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["title"] == task_data["title"]
+    assert data["priority"] == "high"
+    assert data["status"] == "pending"
+    assert data["project_id"] == sample_project.id
+    assert data["assigned_to"] == sample_user.id
+    assert len(data["categories"]) == 1
+    assert data["categories"][0]["id"] == sample_category.id
+
+
+def test_get_tasks(client, sample_task):
+    response = client.get("/tasks/")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["id"] == sample_task.id
+
+
+def test_get_task(client, sample_task):
+    response = client.get(
+        f"/tasks/{sample_task.id}"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["title"] == sample_task.title
+
+
+def test_filter_tasks_by_project(client, sample_task, sample_project):
+    response = client.get(
+        f"/tasks/?project_id={sample_project.id}"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["project_id"] == sample_project.id
+
+
+def test_filter_tasks_by_assignee(client, sample_task, sample_user):
+    response = client.get(
+        f"/tasks/?assigned_to={sample_user.id}"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["assigned_to"] == sample_user.id
+
+
+def test_filter_tasks_by_priority(client, sample_task):
+    response = client.get("/tasks/?priority=high")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["priority"] == "high"
+
+
+def test_filter_tasks_by_status(client, sample_task):
+    response = client.get("/tasks/?status=pending")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["status"] == "pending"
+
+
+def test_update_task(client, sample_task):
+    update_data = {
+        "title": "Updated Task",
+        "priority": "low",
+        "status": "in_progress",
+    }
+
+    response = client.patch(
+        f"/tasks/{sample_task.id}",
+        json=update_data,
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["title"] == "Updated Task"
+    assert data["priority"] == "low"
+    assert data["status"] == "in_progress"
+
+
+def test_delete_task(client, sample_task):
+    response = client.delete(
+        f"/tasks/{sample_task.id}"
+    )
+
+    assert response.status_code == 204
+
+    get_response = client.get(
+        f"/tasks/{sample_task.id}"
+    )
+
+    assert get_response.status_code == 404
+
+
+# TASK-CATEGORY RELATIONSHIP TESTS
+
+def test_get_task_categories(
+    client,
+    sample_task,
+    sample_category,
+    db_session,
+):
+    sample_task.categories.append(sample_category)
+    db_session.flush()
+
+    response = client.get(
+        f"/tasks/{sample_task.id}/categories"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data) == 1
+    assert data[0]["id"] == sample_category.id
+
+
+def test_assign_category(
+    client,
+    sample_task,
+    sample_category,
+):
+    response = client.post(
+        f"/tasks/{sample_task.id}/categories/{sample_category.id}"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data["categories"]) == 1
+    assert data["categories"][0]["id"] == sample_category.id
+
+
+def test_remove_category(
+    client,
+    sample_task,
+    sample_category,
+    db_session,
+):
+    sample_task.categories.append(sample_category)
+    db_session.flush()
+
+    response = client.delete(
+        f"/tasks/{sample_task.id}/categories/{sample_category.id}"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["categories"] == []
+
+
     
 
 
